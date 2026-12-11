@@ -6,6 +6,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { RequireAuth, useAuth } from "@/lib/auth";
 import { PageShell } from "@/components/layout/Header";
 import { toast } from "sonner";
+import { compressImage } from "@/lib/image";
 import { ArrowLeft, Camera, X } from "lucide-react";
 
 export const Route = createFileRoute("/add-vehicle")({
@@ -81,17 +82,30 @@ function AddVehicle() {
     setSaving(true);
 
     // Upload des nouvelles photos
-    const newPhotoUrls: string[] = [];
-    for (const p of photos) {
-      const ext = p.file.name.split(".").pop();
-      const path = `${user!.id}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-      const { error } = await supabase.storage
-        .from("vehicle-photos")
-        .upload(path, p.file, { upsert: true });
-      if (!error) {
-        const { data } = supabase.storage.from("vehicle-photos").getPublicUrl(path);
-        newPhotoUrls.push(data.publicUrl);
-      }
+    // Photos réduites (1600 px max) puis envoyées en parallèle : bien plus rapide et léger.
+    const uploaded = await Promise.all(
+      photos.map(async (p) => {
+        let toUpload: Blob = p.file;
+        let ext = p.file.name.split(".").pop() ?? "jpg";
+        if (p.file.type.startsWith("image/") && p.file.type !== "image/gif") {
+          try {
+            toUpload = await compressImage(p.file, { maxSize: 1600, quality: 0.82 });
+            ext = "jpg";
+          } catch {
+            // Format illisible par le navigateur : on envoie le fichier d'origine.
+          }
+        }
+        const path = `${user!.id}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+        const { error } = await supabase.storage
+          .from("vehicle-photos")
+          .upload(path, toUpload, { upsert: true, contentType: toUpload.type || undefined });
+        if (error) return null;
+        return supabase.storage.from("vehicle-photos").getPublicUrl(path).data.publicUrl;
+      })
+    );
+    const newPhotoUrls = uploaded.filter((u): u is string => !!u);
+    if (newPhotoUrls.length < photos.length) {
+      toast.error("Certaines photos n'ont pas pu être envoyées, réessaie.");
     }
 
     const payload = {

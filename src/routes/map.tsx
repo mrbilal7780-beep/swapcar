@@ -6,6 +6,7 @@ import { RequireAuth, useAuth } from "@/lib/auth";
 import { PageShell } from "@/components/layout/Header";
 import { Plus, ArrowLeft, Calendar, MapPin, Users, Car, ChevronRight, X, Search, MessageCircle } from "lucide-react";
 import { toast } from "sonner";
+import { compressImage } from "@/lib/image";
 import { useRef } from "react";
 import { z } from "zod";
 import { EventChat } from "@/components/events/EventChat";
@@ -823,9 +824,20 @@ function CreateEvent({ onBack }: { onBack: () => void }) {
     let coverUrl: string | null = null;
 
     if (coverFile) {
-      const ext = coverFile.name.split(".").pop();
+      let coverToUpload: Blob = coverFile;
+      let ext = coverFile.name.split(".").pop() ?? "jpg";
+      if (coverFile.type.startsWith("image/") && coverFile.type !== "image/gif") {
+        try {
+          coverToUpload = await compressImage(coverFile, { maxSize: 1600, quality: 0.82 });
+          ext = "jpg";
+        } catch {
+          // Format illisible par le navigateur : on envoie le fichier d'origine.
+        }
+      }
       const path = `${user!.id}/${Date.now()}.${ext}`;
-      const { error } = await supabase.storage.from("event-covers").upload(path, coverFile, { upsert: true });
+      const { error } = await supabase.storage
+        .from("event-covers")
+        .upload(path, coverToUpload, { upsert: true, contentType: coverToUpload.type || undefined });
       if (!error) {
         const { data } = supabase.storage.from("event-covers").getPublicUrl(path);
         coverUrl = data.publicUrl;

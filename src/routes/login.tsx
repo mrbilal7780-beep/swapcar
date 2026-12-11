@@ -23,6 +23,22 @@ function LoginPage() {
   const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
   const [needsConfirmation, setNeedsConfirmation] = useState(false);
   const [resending, setResending] = useState(false);
+  // Google refuse la connexion dans les navigateurs intégrés (Instagram, Facebook, TikTok...).
+  const [inAppBrowser, setInAppBrowser] = useState(false);
+
+  useEffect(() => {
+    const ua = navigator.userAgent || "";
+    setInAppBrowser(/FBAN|FBAV|FB_IAB|Instagram|Messenger|TikTok|musical_ly|Snapchat|Line\/|; wv\)/i.test(ua));
+  }, []);
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.origin + "/login");
+      toast.success("Lien copié ! Colle-le dans Chrome ou Safari.");
+    } catch {
+      toast.error("Copie impossible : ouvre ce lien dans Chrome ou Safari.");
+    }
+  };
 
   useEffect(() => {
     if (user) navigate({ to: "/feed" });
@@ -35,6 +51,36 @@ function LoginPage() {
     setResending(false);
     if (error) toast.error("Erreur : " + error.message);
     else toast.success("Email de confirmation renvoyé !");
+  };
+
+  const forgotPassword = async () => {
+    if (!email) {
+      toast.error("Entre d'abord ton adresse e-mail dans le champ ci-dessus.");
+      return;
+    }
+    setBusy(true);
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: `${window.location.origin}/reset-password`,
+    });
+    setBusy(false);
+    if (error) {
+      toast.error(
+        /rate limit/i.test(error.message)
+          ? "Trop d'e-mails envoyés pour le moment. Réessaie dans un moment ou utilise Google."
+          : "Erreur : " + error.message
+      );
+    } else {
+      toast.success("Si un compte existe avec cette adresse, un e-mail vient d'être envoyé. Pense à vérifier tes spams.");
+    }
+  };
+
+  const friendlyAuthError = (message: string) => {
+    if (/invalid login credentials/i.test(message)) return "E-mail ou mot de passe incorrect.";
+    if (/already registered|already been registered/i.test(message))
+      return "Un compte existe déjà avec cet e-mail : connecte-toi, ou clique sur « Mot de passe oublié ».";
+    if (/rate limit/i.test(message))
+      return "Trop d'e-mails envoyés pour le moment. Réessaie dans un moment ou continue avec Google.";
+    return message;
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -65,13 +111,17 @@ function LoginPage() {
         toast.success("Bienvenue sur TORQUE !");
       }
     } catch (e: any) {
-      toast.error(e.message ?? "Une erreur est survenue");
+      toast.error(friendlyAuthError(e.message ?? "Une erreur est survenue"));
     } finally {
       setBusy(false);
     }
   };
 
   const google = async () => {
+    if (inAppBrowser) {
+      toast.error("Google bloque la connexion dans ce navigateur. Ouvre TORQUE dans Chrome ou Safari.");
+      return;
+    }
     setBusy(true);
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
@@ -139,9 +189,21 @@ function LoginPage() {
                 </button>
               </div>
 
+              {inAppBrowser && (
+                <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 text-xs text-amber-200 space-y-2 mb-3">
+                  <p>
+                    Tu ouvres TORQUE depuis une application (Instagram, Facebook, TikTok…). Google bloque la
+                    connexion ici : ouvre le lien dans Chrome ou Safari, ou crée ton compte avec ton e-mail.
+                  </p>
+                  <button type="button" onClick={copyLink} className="font-semibold text-amber-100 underline">
+                    Copier le lien
+                  </button>
+                </div>
+              )}
+
               <button
                 onClick={google}
-                disabled={busy}
+                disabled={busy || inAppBrowser}
                 className="w-full mb-4 px-4 py-3 rounded-xl bg-white text-black font-semibold text-sm hover:bg-white/90 transition disabled:opacity-50 active:scale-95 duration-150"
               >
                 Continuer avec Google
@@ -193,6 +255,19 @@ function LoginPage() {
                     {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                   </button>
                 </div>
+
+                {mode === "signin" && (
+                  <div className="text-right -mt-1">
+                    <button
+                      type="button"
+                      onClick={forgotPassword}
+                      disabled={busy}
+                      className="text-xs text-primary hover:underline disabled:opacity-50"
+                    >
+                      Mot de passe oublié ?
+                    </button>
+                  </div>
+                )}
 
                 {needsConfirmation && (
                   <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 text-xs text-amber-200 space-y-2">

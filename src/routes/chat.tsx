@@ -3,11 +3,23 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { RequireAuth, useAuth } from "@/lib/auth";
 import { PageShell } from "@/components/layout/Header";
-import { Send, ArrowLeft, SquarePen, Palette, Check, X, Plus, Camera, Image as ImageIcon, Timer } from "lucide-react";
+import {
+  Send, ArrowLeft, SquarePen, Palette, Check, X, Plus, Camera, Image as ImageIcon, Timer,
+  Flag, Bell, BellOff, MoreVertical, Search, Mail, MailOpen,
+} from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
 import { callApi } from "@/lib/push";
+import {
+  useConversations,
+  conversationsKey,
+  sortConversations,
+  listTime,
+  markConversationRead,
+  updateConversationSettings,
+  type ConversationItem,
+} from "@/lib/conversations";
 import {
   NormalMedia,
   ViewOnceTile,
@@ -76,53 +88,86 @@ function Avatar({ profile, size = 40 }: { profile: any; size?: number }) {
   );
 }
 
+type ChatTab = "all" | "unread" | "favorites";
+
+function SheetAction({
+  icon: Icon,
+  label,
+  onClick,
+}: {
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className="w-full flex items-center gap-3 px-3 py-3 rounded-xl hover:bg-white/5 active:bg-white/10 transition text-left text-sm font-medium"
+    >
+      <Icon className="w-5 h-5 text-primary" />
+      {label}
+    </button>
+  );
+}
+
 function ChatPage() {
   const { user } = useAuth();
+  const qc = useQueryClient();
   const { with: withUserId } = Route.useSearch();
   const navigate = Route.useNavigate();
   // Un lien "Message" depuis un profil (?with=user_id) ouvre directement la conversation,
   // même si aucun message n'a encore été échangé avec cette personne.
   const [selectedUserId, setSelectedUserId] = useState<string | null>(withUserId ?? null);
+  const [tab, setTab] = useState<ChatTab>("all");
+  const [search, setSearch] = useState("");
+  const [menuFor, setMenuFor] = useState<ConversationItem | null>(null);
 
   useEffect(() => {
     if (withUserId) setSelectedUserId(withUserId);
   }, [withUserId]);
 
-  // Liste des conversations (personnes avec qui on a échangé)
-  const { data: conversations = [] } = useQuery({
-    queryKey: ["conversations", user?.id],
-    enabled: !!user,
-    refetchInterval: 20000,
-    queryFn: async () => {
-      const { data } = await supabase
-        .from("messages")
-        .select("*")
-        .or(`sender_id.eq.${user!.id},receiver_id.eq.${user!.id}`)
-        .order("created_at", { ascending: false });
+  // Liste des conversations : une ligne par personne, avec non lus, favoris et sourdine
+  const { data: conversations = [] } = useConversations();
 
-      if (!data?.length) return [];
+  const listKey = conversationsKey(user?.id);
 
-      // Grouper par interlocuteur
-      const seen = new Set<string>();
-      const convos: any[] = [];
-      for (const msg of data) {
-        const otherId = msg.sender_id === user!.id ? msg.receiver_id : msg.sender_id;
-        if (!seen.has(otherId)) {
-          seen.add(otherId);
-          convos.push({ otherId, lastMessage: msg });
-        }
+  const settingMutation = useMutation({
+    mutationFn: (v: {
+      otherId: string;
+      patch: { pinned?: boolean; muted?: boolean; marked_unread?: boolean };
+    }) => updateConversationSettings(user!.id, v.otherId, v.patch),
+    onMutate: async (v) => {
+      await qc.cancelQueries({ queryKey: listKey });
+      const previous = qc.getQueryData<ConversationItem[]>(listKey);
+      if (previous) {
+        qc.setQueryData<ConversationItem[]>(
+          listKey,
+          sortConversations(
+            previous.map((c) =>
+              c.other_id === v.otherId
+                ? {
+                    ...c,
+                    ...v.patch,
+                    unread_count:
+                      v.patch.marked_unread === true && c.unread_count === 0 ? 1 : c.unread_count,
+                  }
+                : c
+            )
+          )
+        );
       }
-
-      // Charger les profils
-      const ids = convos.map((c) => c.otherId);
-      const { data: profiles } = await supabase
-        .from("profiles")
-        .select("user_id, display_name, username, avatar_url")
-        .in("user_id", ids);
-
-      const map = new Map(profiles?.map((p) => [p.user_id, p]) ?? []);
-      return convos.map((c) => ({ ...c, profile: map.get(c.otherId) ?? null }));
+      return { previous };
     },
+    onError: (_e, _v, ctx) => {
+      if (ctx?.previous) qc.setQueryData(listKey, ctx.previous);
+      toast.error("Action impossible, réessaie.");
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: listKey }),
+  });
+
+  const readMutation = useMutation({
+    mutationFn: (otherId: string) => markConversationRead(otherId),
+    onSettled: () => qc.invalidateQueries({ queryKey: listKey }),
   });
 
   if (selectedUserId) {
@@ -133,10 +178,37 @@ function ChatPage() {
         onBack={() => {
           setSelectedUserId(null);
           navigate({ search: {} });
+          qc.invalidateQueries({ queryKey: listKey });
         }}
       />
     );
   }
+
+  const unreadCount = conversations.filter((c) => c.unread_count > 0).length;
+  const term = search.trim().toLowerCase();
+  const visible = conversations.filter((c) => {
+    if (tab === "unread" && c.unread_count === 0) return false;
+    if (tab === "favorites" && !c.pinned) return false;
+    if (term) {
+      const name = (c.profile?.display_name ?? "").toLowerCase();
+      const handle = (c.profile?.username ?? "").toLowerCase();
+      if (!name.includes(term) && !handle.includes(term)) return false;
+    }
+    return true;
+  });
+
+  const tabs: { key: ChatTab; label: string }[] = [
+    { key: "all", label: "Tous" },
+    { key: "unread", label: unreadCount > 0 ? `Non lus (${unreadCount})` : "Non lus" },
+    { key: "favorites", label: "Favoris" },
+  ];
+
+  const emptyMessage =
+    term !== ""
+      ? { title: "Aucun résultat", text: "Aucune conversation ne correspond à ta recherche." }
+      : tab === "unread"
+        ? { title: "Tout est lu", text: "Rien dans le rétroviseur : tu es à jour. 🏁" }
+        : { title: "Aucun favori", text: "Ouvre les options ⋯ d'une conversation pour la mettre en favori : elle restera en pole position." };
 
   return (
     <PageShell>
@@ -156,7 +228,7 @@ function ChatPage() {
           <div className="flex flex-col items-center justify-center py-24 px-8 text-center gap-3">
             <p className="text-lg font-bold">Aucun message</p>
             <p className="text-sm text-muted-foreground">
-              Trouve des membres et envoie-leur le premier message
+              Trouve des passionnés et lance la discussion : rasso, mécanique, bons plans…
             </p>
             <Link
               to={"/search-users" as any}
@@ -166,31 +238,167 @@ function ChatPage() {
             </Link>
           </div>
         ) : (
-          <div className="divide-y divide-white/5">
-            {conversations.map((conv) => (
-              <button
-                key={conv.otherId}
-                onClick={() => setSelectedUserId(conv.otherId)}
-                className="w-full flex items-center gap-3 px-4 py-3 hover:bg-white/5 transition text-left"
-              >
-                <Avatar profile={conv.profile} size={48} />
-                <div className="flex-1 min-w-0">
-                  <p className="font-semibold text-sm truncate">
-                    {conv.profile?.display_name ?? conv.profile?.username ?? "Membre"}
-                  </p>
-                  <p className="text-xs text-muted-foreground truncate mt-0.5">
-                    {conv.lastMessage.sender_id === user!.id ? "Toi : " : ""}
-                    {conv.lastMessage.media_path ? (conv.lastMessage.media_type === "video" ? "Vidéo" : "Photo") : conv.lastMessage.content}
-                  </p>
+          <>
+            <div className="px-4 pt-3 pb-2 space-y-2">
+              {conversations.length > 5 && (
+                <div className="relative">
+                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Rechercher une conversation"
+                    className="w-full bg-white/5 rounded-full pl-9 pr-4 py-2 text-sm outline-none focus:ring-1 focus:ring-primary/60"
+                  />
                 </div>
-                <span className="text-[11px] text-muted-foreground flex-shrink-0">
-                  {timeLabel(conv.lastMessage.created_at)}
-                </span>
-              </button>
-            ))}
-          </div>
+              )}
+              <div className="flex gap-2">
+                {tabs.map((t) => (
+                  <button
+                    key={t.key}
+                    onClick={() => setTab(t.key)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold transition ${
+                      tab === t.key
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-white/5 text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {visible.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-20 px-8 text-center gap-2">
+                <p className="text-base font-bold">{emptyMessage.title}</p>
+                <p className="text-sm text-muted-foreground">{emptyMessage.text}</p>
+              </div>
+            ) : (
+              <div className="divide-y divide-white/5">
+                {visible.map((conv) => {
+                  const unread = conv.unread_count > 0;
+                  const name = conv.profile?.display_name ?? conv.profile?.username ?? "Membre";
+                  const preview = conv.last_has_media
+                    ? conv.last_media_type === "video"
+                      ? "Vidéo"
+                      : "Photo"
+                    : (conv.last_content ?? "");
+                  return (
+                    <div key={conv.other_id} className="flex items-center hover:bg-white/5 transition">
+                      <button
+                        onClick={() => setSelectedUserId(conv.other_id)}
+                        className="flex-1 min-w-0 flex items-center gap-3 pl-4 pr-2 py-3 text-left"
+                      >
+                        <div className="relative flex-shrink-0">
+                          <Avatar profile={conv.profile} size={48} />
+                          {unread && !conv.muted && (
+                            <span className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-primary border-2 border-background" />
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <p className={`text-sm truncate ${unread ? "font-bold" : "font-semibold"}`}>{name}</p>
+                            {conv.pinned && <Flag className="w-3 h-3 text-primary flex-shrink-0" />}
+                            {conv.muted && <BellOff className="w-3 h-3 text-muted-foreground flex-shrink-0" />}
+                          </div>
+                          <p
+                            className={`text-xs truncate mt-0.5 ${
+                              unread ? "text-foreground font-medium" : "text-muted-foreground"
+                            }`}
+                          >
+                            {conv.last_sender_id === user!.id ? "Toi : " : ""}
+                            {preview}
+                          </p>
+                        </div>
+                        <div className="flex flex-col items-end gap-1 flex-shrink-0">
+                          <span
+                            className={`text-[11px] ${
+                              unread && !conv.muted ? "text-primary font-semibold" : "text-muted-foreground"
+                            }`}
+                          >
+                            {listTime(conv.last_created_at)}
+                          </span>
+                          {unread && (
+                            <span
+                              className={`min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold flex items-center justify-center ${
+                                conv.muted ? "bg-white/15 text-foreground" : "bg-primary text-primary-foreground"
+                              }`}
+                            >
+                              {conv.unread_count > 99 ? "99+" : conv.unread_count}
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                      <button
+                        onClick={() => setMenuFor(conv)}
+                        aria-label="Options de la conversation"
+                        className="p-3 text-muted-foreground hover:text-foreground transition"
+                      >
+                        <MoreVertical className="w-4 h-4" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </div>
+
+      {menuFor && (
+        <div
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-black/60"
+          onClick={() => setMenuFor(null)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-t-3xl bg-card border-t border-white/10 p-4 space-y-1"
+            style={{ paddingBottom: "max(2rem, env(safe-area-inset-bottom))" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 px-2 pb-3 mb-2 border-b border-white/5">
+              <Avatar profile={menuFor.profile} size={36} />
+              <p className="font-semibold text-sm truncate">
+                {menuFor.profile?.display_name ?? menuFor.profile?.username ?? "Membre"}
+              </p>
+            </div>
+            <SheetAction
+              icon={Flag}
+              label={menuFor.pinned ? "Retirer des favoris" : "Ajouter aux favoris"}
+              onClick={() => {
+                settingMutation.mutate({ otherId: menuFor.other_id, patch: { pinned: !menuFor.pinned } });
+                setMenuFor(null);
+              }}
+            />
+            <SheetAction
+              icon={menuFor.muted ? Bell : BellOff}
+              label={menuFor.muted ? "Réactiver les notifications" : "Mettre en sourdine"}
+              onClick={() => {
+                settingMutation.mutate({ otherId: menuFor.other_id, patch: { muted: !menuFor.muted } });
+                setMenuFor(null);
+              }}
+            />
+            {menuFor.unread_count > 0 ? (
+              <SheetAction
+                icon={MailOpen}
+                label="Marquer comme lu"
+                onClick={() => {
+                  readMutation.mutate(menuFor.other_id);
+                  setMenuFor(null);
+                }}
+              />
+            ) : (
+              <SheetAction
+                icon={Mail}
+                label="Marquer comme non lu"
+                onClick={() => {
+                  settingMutation.mutate({ otherId: menuFor.other_id, patch: { marked_unread: true } });
+                  setMenuFor(null);
+                }}
+              />
+            )}
+          </div>
+        </div>
+      )}
     </PageShell>
   );
 }
@@ -302,16 +510,25 @@ function Conversation({
     queryKey: ["messages", myId, otherId],
     refetchInterval: 10000,
     queryFn: async () => {
+      // Les 200 derniers messages (rapide même sur une très longue discussion)
       const { data } = await supabase
         .from("messages")
         .select("*")
         .or(
           `and(sender_id.eq.${myId},receiver_id.eq.${otherId}),and(sender_id.eq.${otherId},receiver_id.eq.${myId})`
         )
-        .order("created_at", { ascending: true });
-      return data ?? [];
+        .order("created_at", { ascending: false })
+        .limit(200);
+      return (data ?? []).slice().reverse();
     },
   });
+
+  // Conversation ouverte = lue (à l'ouverture, puis à chaque nouveau message reçu pendant qu'on la regarde)
+  useEffect(() => {
+    markConversationRead(otherId).then(() => {
+      qc.invalidateQueries({ queryKey: conversationsKey(myId) });
+    });
+  }, [otherId, myId, messages.length, qc]);
 
   // Fond d'écran de la discussion (fond actif + éventuelle proposition en attente)
   const wallpaperKey = ["chat-wallpaper", userA, userB];
