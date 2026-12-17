@@ -5,8 +5,10 @@ import { PageShell } from "@/components/layout/Header";
 import { type FeedPost } from "@/components/social/PostCard";
 import { PostDetailModal } from "@/components/social/PostDetailModal";
 import { useAuth } from "@/lib/auth";
-import { Grid3x3, Car, ArrowLeft, Film, Play } from "lucide-react";
+import { Grid3x3, Car, ArrowLeft, Film, Play, MoreHorizontal } from "lucide-react";
 import { useState } from "react";
+import { ModerationSheet } from "@/components/social/ModerationSheet";
+import { useIBlocked } from "@/lib/moderation";
 
 export const Route = createFileRoute("/u/$username")({
   head: ({ params }) => ({
@@ -123,6 +125,9 @@ function PublicProfile() {
     );
   }
 
+  const [showModeration, setShowModeration] = useState(false);
+  const { data: iBlocked = false } = useIBlocked(profileUserId);
+
   if (!profile) {
     return (
       <PageShell>
@@ -153,7 +158,22 @@ function PublicProfile() {
             <ArrowLeft className="w-5 h-5" />
           </button>
           <h1 className="text-lg font-bold">@{handle}</h1>
+          {!isMe && user && profileUserId && (
+            <button
+              onClick={() => setShowModeration(true)}
+              aria-label="Signaler ou bloquer"
+              className="ml-auto p-2 hover:bg-white/5 rounded-full transition"
+            >
+              <MoreHorizontal className="w-5 h-5" />
+            </button>
+          )}
         </div>
+
+        {iBlocked && (
+          <div className="mx-4 mb-3 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
+            Tu as bloqué ce membre. Utilise le menu ⋯ en haut à droite pour le débloquer.
+          </div>
+        )}
 
         {/* Avatar + stats */}
         <div className="px-4 flex items-center gap-6 mb-4">
@@ -283,6 +303,12 @@ function PublicProfile() {
 
       {openPost && (
         <PostDetailModal post={openPost} onClose={() => setOpenPostId(null)} />
+      )}
+      {showModeration && profileUserId && (
+        <ModerationSheet
+          target={{ type: "profile", id: profileUserId, userId: profileUserId, handle: String(handle) }}
+          onClose={() => setShowModeration(false)}
+        />
       )}
     </PageShell>
   );

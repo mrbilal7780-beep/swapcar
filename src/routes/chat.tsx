@@ -5,12 +5,13 @@ import { RequireAuth, useAuth } from "@/lib/auth";
 import { PageShell } from "@/components/layout/Header";
 import {
   Send, ArrowLeft, SquarePen, Palette, Check, X, Plus, Camera, Image as ImageIcon, Timer,
-  Flag, Bell, BellOff, MoreVertical, Search, Mail, MailOpen,
+  Flag, Bell, BellOff, MoreVertical, Search, Mail, MailOpen, ShieldAlert,
 } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
 import { callApi } from "@/lib/push";
+import { ModerationSheet } from "@/components/social/ModerationSheet";
 import {
   useConversations,
   conversationsKey,
@@ -523,6 +524,8 @@ function Conversation({
     },
   });
 
+  const [showModeration, setShowModeration] = useState(false);
+
   // Conversation ouverte = lue (à l'ouverture, puis à chaque nouveau message reçu pendant qu'on la regarde)
   useEffect(() => {
     markConversationRead(otherId).then(() => {
@@ -656,8 +659,22 @@ function Conversation({
           >
             <Palette className="w-5 h-5" />
           </button>
+          <button
+            onClick={() => setShowModeration(true)}
+            aria-label="Signaler ou bloquer"
+            className="w-10 h-10 rounded-full bg-white/5 hover:bg-white/10 active:scale-95 flex items-center justify-center transition flex-shrink-0"
+          >
+            <ShieldAlert className="w-5 h-5" />
+          </button>
         </div>
       </header>
+      {showModeration && (
+        <ModerationSheet
+          target={{ type: "profile", id: otherId, userId: otherId, handle: otherProfile?.username ?? String(handle) }}
+          onClose={() => setShowModeration(false)}
+          onBlockChanged={onBack}
+        />
+      )}
 
       {/* Zone de messages avec fond d'écran */}
       <div

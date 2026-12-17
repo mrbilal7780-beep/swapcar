@@ -4,9 +4,10 @@ import { useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { createPortal } from "react-dom";
-import { Heart, MessageCircle, Share2, Trash2, Pencil, MoreHorizontal, Eye, X, Check } from "lucide-react";
+import { Heart, MessageCircle, Share2, Trash2, Pencil, MoreHorizontal, Eye, X, Check, Flag } from "lucide-react";
 import { toast } from "sonner";
 import { CommentsSheet } from "@/components/social/CommentsSheet";
+import { ModerationSheet } from "@/components/social/ModerationSheet";
 
 type PostAuthor = {
   user_id: string;
@@ -47,6 +48,7 @@ export function PostCard({
   const [content, setContent] = useState(post.content);
   const [editText, setEditText] = useState(post.content ?? "");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [showModeration, setShowModeration] = useState(false);
 
   const isOwner = user?.id === post.author_id;
 
@@ -201,8 +203,8 @@ export function PostCard({
           </div>
         </Link>
 
-        {/* Menu (modifier / supprimer si owner) */}
-        {isOwner && (
+        {/* Menu : modifier / supprimer (auteur) — signaler / bloquer (autres membres) */}
+        {!!user && (
           <div className="relative">
             <button
               onClick={() => setShowMenu(s => !s)}
@@ -212,6 +214,8 @@ export function PostCard({
             </button>
             {showMenu && (
               <div className="absolute right-0 top-10 bg-card border border-white/10 rounded-xl shadow-xl z-10 overflow-hidden min-w-[160px]">
+                {isOwner ? (
+                  <>
                 <button
                   onClick={() => { setEditing(true); setEditText(content ?? ""); setShowMenu(false); }}
                   className="flex items-center gap-2 w-full px-4 py-3 text-sm hover:bg-white/5 transition"
@@ -226,6 +230,17 @@ export function PostCard({
                   <Trash2 className="w-4 h-4" />
                   Supprimer
                 </button>
+                  </>
+                ) : (
+                  <button
+                    onClick={() => { setShowModeration(true); setShowMenu(false); }}
+                    className="flex items-center gap-2 w-full px-4 py-3 text-sm hover:bg-white/5 transition"
+                  >
+                    <Flag className="w-4 h-4" />
+                    Signaler ou bloquer
+                  </button>
+                )}
+
               </div>
             )}
           </div>
@@ -272,9 +287,9 @@ export function PostCard({
           {post.media_urls.slice(0, 4).map((url, i) => {
             const single = post.media_urls.length === 1;
             // En vue détaillée, un média seul s'affiche en entier (sans recadrage)
-            const fit = detail && single ? "max-h-[62dvh] w-full object-contain" : "w-full aspect-square object-cover";
+            const fit = detail && single ? "max-h-[72dvh] w-full object-contain" : "w-full aspect-square object-cover";
             return post.media_type === "video" ? (
-              <video key={i} src={url} controls playsInline preload="metadata" className={`${fit} bg-black`} />
+              <video key={i} src={url} controls playsInline preload="metadata" autoPlay={detail && single} muted={detail && single} loop={detail && single} className={`${fit} bg-black`} />
             ) : (
               <img key={i} src={url} alt="" className={fit} loading="lazy" />
             );
@@ -375,6 +390,13 @@ export function PostCard({
           </div>,
           document.body
         )}
+      {showModeration && (
+        <ModerationSheet
+          target={{ type: "post", id: post.id, userId: post.author_id, handle }}
+          onClose={() => setShowModeration(false)}
+          onBlockChanged={onDeleted}
+        />
+      )}
     </article>
   );
 }

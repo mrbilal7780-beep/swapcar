@@ -3,6 +3,7 @@ import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { RequireAuth, useAuth } from "@/lib/auth";
+import { useBlockedIds } from "@/lib/moderation";
 import { PageShell } from "@/components/layout/Header";
 import { Search, X, Grid3x3, Users, Compass, Heart, MessageCircle } from "lucide-react";
 
@@ -25,8 +26,10 @@ function Explore() {
     return () => clearTimeout(t);
   }, [query]);
 
+  const { data: blockedIds = [] } = useBlockedIds();
+
   // Posts populaires (no search)
-  const { data: popularPosts = [], isLoading: loadingPosts } = useQuery({
+  const { data: rawPopularPosts = [], isLoading: loadingPosts } = useQuery({
     queryKey: ["explore-posts", debouncedQuery],
     queryFn: async () => {
       let q = supabase
@@ -48,6 +51,9 @@ function Explore() {
       return data ?? [];
     },
   });
+
+  // Les publications des membres bloqués (dans les deux sens) sont masquées
+  const popularPosts = rawPopularPosts.filter((p: any) => !blockedIds.includes(p.author_id));
 
   // Recherche utilisateurs
   const { data: users = [], isLoading: loadingUsers } = useQuery({

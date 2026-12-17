@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { RequireAuth, useAuth } from "@/lib/auth";
+import { useBlockedIds } from "@/lib/moderation";
 import { useEffect, useRef, useState } from "react";
 import { Film } from "lucide-react";
 import { BottomNav } from "@/components/BottomNav";
@@ -122,7 +123,10 @@ function ReelsFeed() {
   });
 
   const activeQuery = mode === "foryou" ? forYouQuery : followingQuery;
-  const rawPosts = activeQuery.data?.pages.flatMap((p) => p) ?? [];
+  const { data: blockedIds = [] } = useBlockedIds();
+  const rawPosts = (activeQuery.data?.pages.flatMap((p) => p) ?? []).filter(
+    (p) => !blockedIds.includes(p.author_id)
+  );
 
   // Lance la lecture du premier reel dès qu'il est disponible (ou quand on
   // change d'onglet et que le reel actif n'existe plus dans la nouvelle liste),

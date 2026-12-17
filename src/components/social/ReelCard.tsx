@@ -3,10 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { Heart, MessageCircle, Share2, Volume2, VolumeX, Plus, Check } from "lucide-react";
+import { Heart, MessageCircle, Share2, Volume2, VolumeX, Plus, Check, MoreHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import type { FeedPost } from "@/components/social/PostCard";
 import { CommentsSheet } from "@/components/social/CommentsSheet";
+import { ModerationSheet } from "@/components/social/ModerationSheet";
 
 export function ReelCard({
   post,
@@ -25,6 +26,7 @@ export function ReelCard({
   const qc = useQueryClient();
   const videoRef = useRef<HTMLVideoElement>(null);
   const [showComments, setShowComments] = useState(false);
+  const [showModeration, setShowModeration] = useState(false);
 
   const [likePopKey, setLikePopKey] = useState(0);
   const isOwner = user?.id === post.author_id;
@@ -213,6 +215,23 @@ export function ReelCard({
       >
         {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
       </button>
+
+      {/* Signaler / bloquer (publications des autres membres) */}
+      {!isOwner && user && (
+        <button
+          onClick={() => setShowModeration(true)}
+          aria-label="Signaler ou bloquer"
+          className="absolute top-4 right-16 z-10 w-9 h-9 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center"
+        >
+          <MoreHorizontal className="w-4 h-4" />
+        </button>
+      )}
+      {showModeration && (
+        <ModerationSheet
+          target={{ type: "post", id: post.id, userId: post.author_id, handle }}
+          onClose={() => setShowModeration(false)}
+        />
+      )}
 
       {/* Colonne d'actions */}
       <div className={`absolute right-3 bottom-28 z-10 flex flex-col items-center gap-5 transition-opacity ${showComments ? "opacity-0 pointer-events-none" : ""}`}>
